@@ -4324,6 +4324,10 @@ SSHR:
   party: majority
   rank: 11
   bioguide: M001244
+- name: Kevin Hern
+  party: majority
+  rank: 12
+  bioguide: H001082
 - name: Bernard Sanders
   party: minority
   rank: 1
@@ -4796,6 +4800,10 @@ SLIA:
   party: majority
   rank: 5
   bioguide: M000934
+- name: Kevin Hern
+  party: majority
+  rank: 6
+  bioguide: H001082
 - name: Brian Schatz
   party: minority
   rank: 1
