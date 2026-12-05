@@ -4324,6 +4324,10 @@ SSHR:
   party: majority
   rank: 11
   bioguide: M001244
+- name: Kevin Hern
+  party: majority
+  rank: 12
+  bioguide: H001082
 - name: Bernard Sanders
   party: minority
   rank: 1
@@ -4796,6 +4800,10 @@ SLIA:
   party: majority
   rank: 5
   bioguide: M000934
+- name: Kevin Hern
+  party: majority
+  rank: 6
+  bioguide: H001082
 - name: Brian Schatz
   party: minority
   rank: 1
@@ -7717,10 +7725,10 @@ HSHM:
   party: majority
   rank: 17
   bioguide: V000139
-- name: David P. Joyce
+- name: Mark Tedford
   party: majority
   rank: 18
-  bioguide: J000295
+  bioguide: T000493
 HSGO:
 - name: James Comer
   party: majority
@@ -8259,34 +8267,30 @@ HSWM:
   party: majority
   rank: 16
   bioguide: F000470
-- name: Jimmy Gomez
+- name: Steven Horsford
   party: minority
   rank: 16
-  bioguide: G000585
+  bioguide: H001066
 - name: Blake D. Moore
   party: majority
   rank: 17
   bioguide: M001213
-- name: Steven Horsford
+- name: Stacey E. Plaskett
   party: minority
   rank: 17
-  bioguide: H001066
+  bioguide: P000610
 - name: Beth Van Duyne
   party: majority
   rank: 18
   bioguide: V000134
-- name: Stacey E. Plaskett
+- name: Thomas R. Suozzi
   party: minority
   rank: 18
-  bioguide: P000610
+  bioguide: S001201
 - name: Randy Feenstra
   party: majority
   rank: 19
   bioguide: F000446
-- name: Thomas R. Suozzi
-  party: minority
-  rank: 19
-  bioguide: S001201
 - name: Nicole Malliotakis
   party: majority
   rank: 20
@@ -8382,34 +8386,30 @@ HLIG:
   party: majority
   rank: 9
   bioguide: P000605
-- name: Jimmy Gomez
+- name: Chrissy Houlahan
   party: minority
   rank: 9
-  bioguide: G000585
+  bioguide: H001085
 - name: Ronny Jackson
   party: majority
   rank: 10
   bioguide: J000304
-- name: Chrissy Houlahan
+- name: Mike Quigley
   party: minority
   rank: 10
-  bioguide: H001085
+  bioguide: Q000023
 - name: Ann Wagner
   party: majority
   rank: 11
   bioguide: W000812
-- name: Mike Quigley
+- name: Steve Cohen
   party: minority
   rank: 11
-  bioguide: Q000023
+  bioguide: C001068
 - name: Ben Cline
   party: majority
   rank: 12
   bioguide: C001118
-- name: Steve Cohen
-  party: minority
-  rank: 12
-  bioguide: C001068
 - name: W. Gregory Steube
   party: majority
   rank: 13
@@ -9217,6 +9217,10 @@ HSSM:
   party: majority
   rank: 14
   bioguide: F000485
+- name: Mark Tedford
+  party: majority
+  rank: 15
+  bioguide: T000493
 HSRU:
 - name: Virginia Foxx
   party: majority
@@ -12139,10 +12143,6 @@ HSHM09:
   party: minority
   rank: 4
   bioguide: G000553
-- name: David P. Joyce
-  party: majority
-  rank: 5
-  bioguide: J000295
 HSHM12:
 - name: Dale W. Strong
   party: majority
@@ -12170,10 +12170,6 @@ HSHM12:
   party: minority
   rank: 3
   bioguide: H001103
-- name: David P. Joyce
-  party: majority
-  rank: 4
-  bioguide: J000295
 HSGO05:
 - name: Eric Burlison
   party: majority
@@ -13047,34 +13043,30 @@ HSWM05:
   party: majority
   rank: 5
   bioguide: S001199
-- name: Jimmy Gomez
+- name: Donald S. Beyer, Jr.
   party: minority
   rank: 5
-  bioguide: G000585
+  bioguide: B001292
 - name: David Kustoff
   party: majority
   rank: 6
   bioguide: K000392
-- name: Donald S. Beyer, Jr.
+- name: Stacey E. Plaskett
   party: minority
   rank: 6
-  bioguide: B001292
+  bioguide: P000610
 - name: Beth Van Duyne
   party: majority
   rank: 7
   bioguide: V000134
-- name: Stacey E. Plaskett
+- name: Thomas R. Suozzi
   party: minority
   rank: 7
-  bioguide: P000610
+  bioguide: S001201
 - name: Randy Feenstra
   party: majority
   rank: 8
   bioguide: F000446
-- name: Thomas R. Suozzi
-  party: minority
-  rank: 8
-  bioguide: S001201
 - name: Nicole Malliotakis
   party: majority
   rank: 9
@@ -15447,10 +15439,6 @@ HSWM03:
   party: majority
   rank: 5
   bioguide: B001314
-- name: Jimmy Gomez
-  party: minority
-  rank: 5
-  bioguide: G000585
 - name: Nathaniel Moran
   party: majority
   rank: 6
@@ -15787,11 +15775,6 @@ HLIG01:
   rank: 1
   title: Chairman
   bioguide: F000466
-- name: Jimmy Gomez
-  party: minority
-  rank: 1
-  title: Ranking Member
-  bioguide: G000585
 - name: Darin LaHood
   party: majority
   rank: 2
@@ -16368,10 +16351,6 @@ HLIG06:
   party: majority
   rank: 4
   bioguide: P000605
-- name: Jimmy Gomez
-  party: minority
-  rank: 4
-  bioguide: G000585
 - name: Ann Wagner
   party: majority
   rank: 5
