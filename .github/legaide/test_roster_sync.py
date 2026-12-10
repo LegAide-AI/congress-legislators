@@ -221,3 +221,65 @@ def test_upstream_conflict_aborts_and_fails_closed(tmp_path) -> None:
     assert not body.exists()
     assert git(fork, "rev-parse", "HEAD") == head
     assert git(fork, "status", "--porcelain") == ""
+
+
+def test_a_new_congress_clearing_the_scraped_committee_files_merges_with_upstreams_side(tmp_path) -> None:
+    """Upstream empties committee-membership-current.yaml when a Congress begins (2025-01-03) while the fork holds its
+    own scrape. That conflict takes upstream's side so the scraper can run; any other file still aborts."""
+    upstream = tmp_path / "upstream"
+    upstream.mkdir()
+    git(upstream, "init", "-q", "-b", "main")
+    (upstream / module.MEMBERSHIP_PRIMARY).write_text("HSAG:\n- bioguide: A000001\n")
+    (upstream / "legislators-current.yaml").write_text("a: 1\n")
+    git(upstream, "add", ".")
+    git(upstream, "commit", "-qm", "base")
+    fork = tmp_path / "fork"
+    git(tmp_path, "clone", "-q", str(upstream), str(fork))
+    git(fork, "config", "user.email", "t@example.com")
+    git(fork, "config", "user.name", "t")
+    (fork / module.MEMBERSHIP_PRIMARY).write_text("HSAG:\n- bioguide: B000002\n")
+    git(fork, "commit", "-qam", "daily scrape")
+    (upstream / module.MEMBERSHIP_PRIMARY).write_text("{}\n")
+    (upstream / "legislators-current.yaml").write_text("a: 2\n")
+    git(upstream, "commit", "-qam", "2026 election results")
+    git(fork, "remote", "add", "upstream", str(upstream))
+    git(fork, "fetch", "-q", "upstream")
+
+    assert module.merge_upstream(fork) == (
+        [git(upstream, "log", "--oneline", "-1").strip()],
+        [module.MEMBERSHIP_PRIMARY],
+    )
+    assert (fork / module.MEMBERSHIP_PRIMARY).read_text() == "{}\n"
+    assert (fork / "legislators-current.yaml").read_text() == "a: 2\n"
+    assert git(fork, "status", "--porcelain") == ""
+    assert git(fork, "rev-parse", "HEAD^2").strip() == git(upstream, "rev-parse", "HEAD").strip()
+
+
+def test_a_sync_that_took_upstreams_side_waits_for_a_person(tmp_path, monkeypatch) -> None:
+    """The scraper rebuilds from upstream's emptied file and skips committees whose pages fail, so production, which
+    reads main live, must not get that result without review."""
+    upstream = tmp_path / "upstream"
+    upstream.mkdir()
+    git(upstream, "init", "-q", "-b", "main")
+    (upstream / module.MEMBERSHIP_PRIMARY).write_text(yaml.safe_dump({"HSAG": [member("A000001", 1)]}))
+    (upstream / module.MEMBERSHIP_ADDENDUM).write_text("{}\n")
+    (upstream / module.COMMITTEES_PRIMARY).write_text("[]\n")
+    (upstream / module.COMMITTEES_ADDENDUM).write_text("[]\n")
+    git(upstream, "add", ".")
+    git(upstream, "commit", "-qm", "base")
+    fork = tmp_path / "fork"
+    git(tmp_path, "clone", "-q", str(upstream), str(fork))
+    git(fork, "config", "user.email", "t@example.com")
+    git(fork, "config", "user.name", "t")
+    (fork / module.MEMBERSHIP_PRIMARY).write_text(yaml.safe_dump({"HSAG": [member("B000002", 1)]}))
+    git(fork, "commit", "-qam", "daily scrape")
+    (upstream / module.MEMBERSHIP_PRIMARY).write_text("{}\n")
+    git(upstream, "commit", "-qam", "2026 election results")
+    git(fork, "remote", "add", "upstream", str(upstream))
+    git(fork, "fetch", "-q", "upstream")
+    monkeypatch.setattr(module, "scrape", lambda repo: None)
+
+    report = module.run(fork)
+
+    assert report["merge_blockers"] == [f"`{module.MEMBERSHIP_PRIMARY}` took upstream's side of a merge conflict before the scrape"]
+    assert "Not merged automatically" in module.merge_decision(report["merge_blockers"])
