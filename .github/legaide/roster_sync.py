@@ -42,6 +42,8 @@ MEMBERSHIP_PRIMARY = "committee-membership-current.yaml"
 MEMBERSHIP_ADDENDUM = "committee-membership-manual-addendum.yaml"
 COMMITTEES_PRIMARY = "committees-current.yaml"
 COMMITTEES_ADDENDUM = "committees-current-manual-addendum.yaml"
+# The files committee_membership.py rewrites on every run.
+SCRAPED = frozenset({MEMBERSHIP_PRIMARY, COMMITTEES_PRIMARY})
 
 # committee_membership.py declares no dependencies, so it runs through uv.
 SCRAPER_DEPS = [
@@ -95,8 +97,15 @@ def merge_upstream(repo: Path) -> list[str]:
         check=False,
     )
     if merge.returncode:
-        git(repo, "merge", "--abort", check=False)
-        raise SyncError("upstream merge conflicted and was aborted; a person must merge by hand")
+        conflicted = set(git(repo, "diff", "--name-only", "--diff-filter=U", check=False).split())
+        if not conflicted or not conflicted <= SCRAPED:
+            git(repo, "merge", "--abort", check=False)
+            raise SyncError("upstream merge conflicted and was aborted; a person must merge by hand")
+        # Upstream clears the committee files when a new Congress begins (2022-12-25, 2025-01-03) while the fork's
+        # copies hold its own daily scrape. The scraper rewrites both files next, so upstream's side is taken.
+        git(repo, "checkout", "--theirs", "--", *sorted(conflicted))
+        git(repo, "add", "--", *sorted(conflicted))
+        git(repo, "commit", "--no-edit", "-q")
     return pending
 
 
