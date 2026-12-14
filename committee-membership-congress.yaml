@@ -1,0 +1,14 @@
+# The Congress whose committee assignments committee-membership-current.yaml and
+# committee-membership-manual-addendum.yaml hold, per chamber (LegAide, LEG-6678).
+#
+# LegAide ends every seat these files list on the January 3 that ends the marked
+# Congress, so a previous Congress's chairs are never seated in the next one. Joint
+# committees follow the chamber marked with the earlier Congress.
+#
+# The daily scraper never writes this file. A person moves a chamber to the new
+# Congress once its committee pages (clerk.house.gov, senate.gov) and this fork's
+# files list that Congress's assignments, which took 2 to 6 weeks after January 3
+# in past Congresses. Until then the chamber's committees seat nobody after
+# January 3. Check the addendum's keys for that chamber in the same change.
+house: 119
+senate: 119
