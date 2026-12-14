@@ -42,6 +42,8 @@ MEMBERSHIP_PRIMARY = "committee-membership-current.yaml"
 MEMBERSHIP_ADDENDUM = "committee-membership-manual-addendum.yaml"
 COMMITTEES_PRIMARY = "committees-current.yaml"
 COMMITTEES_ADDENDUM = "committees-current-manual-addendum.yaml"
+# The files committee_membership.py rewrites on every run.
+SCRAPED = frozenset({MEMBERSHIP_PRIMARY, COMMITTEES_PRIMARY})
 
 # committee_membership.py declares no dependencies, so it runs through uv.
 SCRAPER_DEPS = [
@@ -80,8 +82,9 @@ def git(repo: Path, *args: str, check: bool = True) -> str:
     return result.stdout
 
 
-def merge_upstream(repo: Path) -> list[str]:
-    """Merge upstream/main into the checked-out main. Return merged commit subjects."""
+def merge_upstream(repo: Path) -> tuple[list[str], list[str]]:
+    """Merge upstream/main into the checked-out main. Return merged commit subjects and the scraped files whose
+    conflict took upstream's side."""
     pending = [
         line
         for line in git(repo, "log", "--oneline", "--no-merges", "HEAD..upstream/main").splitlines()
@@ -95,9 +98,17 @@ def merge_upstream(repo: Path) -> list[str]:
         check=False,
     )
     if merge.returncode:
-        git(repo, "merge", "--abort", check=False)
-        raise SyncError("upstream merge conflicted and was aborted; a person must merge by hand")
-    return pending
+        conflicted = set(git(repo, "diff", "--name-only", "--diff-filter=U", check=False).split())
+        if not conflicted or not conflicted <= SCRAPED:
+            git(repo, "merge", "--abort", check=False)
+            raise SyncError("upstream merge conflicted and was aborted; a person must merge by hand")
+        # Upstream clears the committee files when a new Congress begins (2022-12-25, 2025-01-03) while the fork's
+        # copies hold its own daily scrape. The scraper rewrites both files next, so upstream's side is taken.
+        git(repo, "checkout", "--theirs", "--", *sorted(conflicted))
+        git(repo, "add", "--", *sorted(conflicted))
+        git(repo, "commit", "--no-edit", "-q")
+        return pending, sorted(conflicted)
+    return pending, []
 
 
 def scrape(repo: Path) -> None:
@@ -363,12 +374,13 @@ def merge_blockers(final_files: list[str], merge_files: list[str], scraper_files
 
 def run(repo: Path) -> dict[str, Any]:
     base = git(repo, "rev-parse", "HEAD").strip()
-    merged = merge_upstream(repo)
+    merged, resolved = merge_upstream(repo)
     merge_head = git(repo, "rev-parse", "HEAD").strip()
     merge_files = [f for f in git(repo, "diff", "--name-only", base, merge_head).splitlines() if f]
     scrape(repo)
     scraper_files = [f for f in git(repo, "diff", "--name-only").splitlines() if f]
-    scraper_committees = membership_changes(repo, merge_head)
+    # On a conflict day merge_head holds upstream's emptied file, so compare with the fork's own main instead.
+    scraper_committees = membership_changes(repo, base if resolved else merge_head)
     findings = survey(repo)
     redundant = [
         item
@@ -382,7 +394,10 @@ def run(repo: Path) -> dict[str, Any]:
         raise SyncError("the sync left untracked files")
     final_files = [f for f in git(repo, "diff", "--name-only", base).splitlines() if f]
     return {
-        "merge_blockers": merge_blockers(final_files, merge_files, scraper_files),
+        # The scraper starts from upstream's side and silently skips a committee whose page fails to load, so a
+        # resolved conflict waits for a person instead of reaching production, which reads main live.
+        "merge_blockers": merge_blockers(final_files, merge_files, scraper_files)
+        + [f"`{f}` took upstream's side of a merge conflict before the scrape" for f in resolved],
         # A quiet day is the common case: upstream added nothing, the scrape
         # moved nothing, and every addendum key still earns its place.
         "changed": bool(merged or final_files or redundant),
