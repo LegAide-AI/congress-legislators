@@ -19,6 +19,7 @@ readonly REPO_SLUG="LegAide-AI/congress-legislators"
 
 export HOME="$REAL_HOME"
 unset XDG_CONFIG_HOME XDG_CACHE_HOME XDG_DATA_HOME GH_CONFIG_DIR
+export UV_PYTHON="3.14"
 export GH_REPO="$REPO_SLUG"
 export GIT_TERMINAL_PROMPT=0
 
