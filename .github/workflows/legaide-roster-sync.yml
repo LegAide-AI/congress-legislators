@@ -21,6 +21,12 @@ permissions:
   contents: write
   pull-requests: write
 
+# This repository is a fork, and the sync adds a remote named "upstream". gh
+# prefers that remote, so without GH_REPO it targets unitedstates/congress-legislators,
+# where the token has no access ("Resource not accessible by integration").
+env:
+  GH_REPO: ${{ github.repository }}
+
 jobs:
   sync:
     runs-on: ubuntu-latest
