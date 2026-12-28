@@ -136,6 +136,9 @@ def test_end_to_end_merges_upstream_and_drops_a_redundant_key(tmp_path, monkeypa
     (upstream / module.MEMBERSHIP_PRIMARY).write_text(
         yaml.safe_dump({"SSBU": SSBU_ADDENDUM, "JCSE": jcse_upstream}))
     (upstream / module.COMMITTEES_PRIMARY).write_text("[]\n")
+    (upstream / "legislators-current.yaml").write_text(yaml.safe_dump([
+        {"id": {"bioguide": key}} for key in ["W000437", "J000293", "C000880", "G000386"]
+    ]))
     git(upstream, "add", ".")
     git(upstream, "commit", "-qm", "base")
     fork = tmp_path / "fork"
@@ -190,6 +193,9 @@ def test_quiet_day_proposes_nothing(tmp_path, monkeypatch) -> None:
     (repo / module.MEMBERSHIP_ADDENDUM).write_text(yaml.safe_dump({"JCSE": [member("W000437", 1, "Chairman")]}))
     (repo / module.COMMITTEES_PRIMARY).write_text("[]\n")
     (repo / module.COMMITTEES_ADDENDUM).write_text("[]\n")
+    (repo / "legislators-current.yaml").write_text(yaml.safe_dump([
+        {"id": {"bioguide": key}} for key in ["W000437"]
+    ]))
     git(repo, "add", ".")
     git(repo, "commit", "-qm", "base")
     git(repo, "remote", "add", "upstream", str(repo))
@@ -197,6 +203,17 @@ def test_quiet_day_proposes_nothing(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(module, "scrape", lambda repo: None)
 
     assert module.run(repo)["changed"] is False
+
+    # A following scrape can put a resigned member back even with no upstream changes.
+    def stale_scrape(path: Path) -> None:
+        (path / module.MEMBERSHIP_PRIMARY).write_text(yaml.safe_dump({"HSII": [member("B000825", 1)]}))
+
+    monkeypatch.setattr(module, "scrape", stale_scrape)
+    report = module.run(repo)
+    assert report["changed"]
+    assert report["merge_blockers"] == [
+        f"{module.MEMBERSHIP_PRIMARY}: HSII lists B000825 outside legislators-current.yaml"
+    ]
 
 
 def test_upstream_conflict_aborts_and_fails_closed(tmp_path) -> None:
@@ -265,6 +282,9 @@ def test_a_sync_that_took_upstreams_side_waits_for_a_person(tmp_path, monkeypatc
     (upstream / module.MEMBERSHIP_ADDENDUM).write_text("{}\n")
     (upstream / module.COMMITTEES_PRIMARY).write_text("[]\n")
     (upstream / module.COMMITTEES_ADDENDUM).write_text("[]\n")
+    (upstream / "legislators-current.yaml").write_text(yaml.safe_dump([
+        {"id": {"bioguide": key}} for key in ["A000001", "B000002"]
+    ]))
     git(upstream, "add", ".")
     git(upstream, "commit", "-qm", "base")
     fork = tmp_path / "fork"

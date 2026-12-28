@@ -325,7 +325,7 @@ def render_body(report: dict[str, Any]) -> str:
     removed = [f"`{item['key']}`: {item['why']}" for item in report["redundant_keys"]]
     roster = report["scraper_committees"]
     return f"""## Summary
-Daily sync of the LegAide fork with `unitedstates/congress-legislators` `main` (upstream head `{report['upstream_head'][:7]}`). Opened by the `legaide-roster-sync` GitHub Actions workflow. LegAide production reads this repository's `main` live and unpinned.
+Daily sync of the LegAide fork with `unitedstates/congress-legislators` `main` (upstream head `{report['upstream_head'][:7]}`). Prepared by the LegAide roster sync. This repository supplies the congressional roster.
 
 ## Upstream changes
 {bullet(upstream, "- None. Upstream had no new commits.")}
@@ -372,6 +372,17 @@ def merge_blockers(final_files: list[str], merge_files: list[str], scraper_files
     return blockers
 
 
+def membership_blockers(repo: Path) -> list[str]:
+    """The Clerk can still list departing members after upstream closes their terms."""
+    current = {row["id"]["bioguide"] for row in load_yaml(repo / "legislators-current.yaml")}
+    return [
+        f"{filename}: {committee} lists {seat['bioguide']} outside legislators-current.yaml"
+        for filename in (MEMBERSHIP_PRIMARY, MEMBERSHIP_ADDENDUM)
+        for committee, members in load_yaml(repo / filename).items()
+        for seat in members if seat["bioguide"] not in current
+    ]
+
+
 def run(repo: Path) -> dict[str, Any]:
     base = git(repo, "rev-parse", "HEAD").strip()
     merged, resolved = merge_upstream(repo)
@@ -397,6 +408,7 @@ def run(repo: Path) -> dict[str, Any]:
         # The scraper starts from upstream's side and silently skips a committee whose page fails to load, so a
         # resolved conflict waits for a person instead of reaching production, which reads main live.
         "merge_blockers": merge_blockers(final_files, merge_files, scraper_files)
+        + membership_blockers(repo)
         + [f"`{f}` took upstream's side of a merge conflict before the scrape" for f in resolved],
         # A quiet day is the common case: upstream added nothing, the scrape
         # moved nothing, and every addendum key still earns its place.
