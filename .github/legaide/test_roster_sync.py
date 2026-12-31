@@ -359,6 +359,35 @@ def test_members_without_a_bioguide_id_are_listed(tmp_path, monkeypatch) -> None
     assert "- Sen. Eve Ford (SC)\n" in module.render_body(report)
 
 
+NO_ID = ("- id:\n    bioguide: ''\n  name:\n    first: {0}\n    last: Ford\n"
+         "  terms:\n  - type: sen\n    state: SC\n    end: '2033-01-03'\n")
+
+
+def test_only_an_update_that_adds_members_without_an_id_waits(tmp_path, monkeypatch) -> None:
+    """The app would skip them, so a person accepts each once. Later updates to that roster merge by themselves."""
+    fork = new_congress_repos(tmp_path)
+    upstream, current = tmp_path / "upstream", tmp_path / "upstream" / "legislators-current.yaml"
+    git(fork, "reset", "-q", "--hard", "upstream/main")  # No conflict, so nothing else blocks.
+    monkeypatch.setattr(module, "scrape", lambda repo: None)
+
+    def sync(change: str) -> list[str]:
+        git(upstream, "commit", "-qam", change)
+        git(fork, "fetch", "-q", "upstream")
+        report = module.run(fork)
+        assert report["changed"]
+        return report["merge_blockers"]
+
+    current.write_text(current.read_text() + NO_ID.format("Eve"))
+    assert sync("a senator without an ID yet") == [
+        "`legislators-current.yaml` adds 1 without a Bioguide ID, whom the app would skip: Sen. Eve Ford (SC)"]
+    current.write_text(current.read_text().replace("Dunn", "Dunne"))
+    assert sync("an unrelated edit") == []
+    current.write_text(current.read_text() + NO_ID.format("Gil"))
+    assert sync("one more")[0].endswith("adds 1 without a Bioguide ID, whom the app would skip: Sen. Gil Ford (SC)")
+    current.write_text(current.read_text().replace("bioguide: ''", "bioguide: F000001", 1))
+    assert sync("an ID arrives") == []
+
+
 def test_a_new_congress_that_conflicts_in_any_other_file_still_aborts(tmp_path) -> None:
     fork = new_congress_repos(tmp_path, other_conflict="legislators-historical.yaml")
     head = git(fork, "rev-parse", "HEAD")

@@ -87,12 +87,27 @@ trap on_exit EXIT
 
 mkdir -p "$STATE_DIR"
 
+STEP="taking the run lock"
 PYTHON_BIN="$(uv python find --managed-python --no-python-downloads --no-project --resolve-links 3.14 2>/dev/null || command -v python3)"
 
 exec 9>"$LOCK_FILE"
-if ! "$PYTHON_BIN" -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_EX | fcntl.LOCK_NB)' 2>/dev/null; then
+# Only this status means another run holds the lock. Any other failure is a broken helper, which must be reported.
+readonly LOCK_HELD=75
+lock_status=0
+lock_error="$("$PYTHON_BIN" -c '
+import fcntl, sys
+try:
+    fcntl.flock(9, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except BlockingIOError:
+    sys.exit(int(sys.argv[1]))
+' "$LOCK_HELD" 2>&1)" || lock_status=$?
+if [[ "$lock_status" == "$LOCK_HELD" ]]; then
   echo "$(date -u +%FT%TZ) Another congress-roster-sync run is active; skipping." >&2
   exit 0
+elif [[ "$lock_status" != "0" ]]; then
+  printf '%s\n' "$lock_error" >&2
+  DETAIL="$(tail -n 1 <<<"$lock_error" | cut -c1-500)"
+  exit "$lock_status"
 fi
 
 WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/congress-roster-sync.XXXXXX")"
@@ -134,6 +149,13 @@ cat "$ERROR_FILE" >&2
 if [[ "$sync_status" != "0" ]]; then
   DETAIL="$(tail -n 1 "$ERROR_FILE" | cut -c1-500)"
   exit "$sync_status"
+fi
+
+# jq counts a missing list as empty, which would read as permission to merge.
+if ! jq -e '.merge_blockers | type == "array"' "$REPORT_FILE" >/dev/null; then
+  DETAIL="the sync report has no merge_blockers list"
+  echo "error: ${DETAIL}" >&2
+  exit 1
 fi
 
 CHANGED="$(jq -r .changed "$REPORT_FILE")"

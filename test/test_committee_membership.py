@@ -4,24 +4,24 @@ import sys
 import unittest
 from pathlib import Path
 
-import yaml
-
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from committee_membership import build_senator_lookup
+
+# A fixed copy, because senators leave legislators-current.yaml when their terms end.
+DARLINE_GRAHAM = {
+    "id": {"bioguide": "G000608"},
+    "name": {"first": "Darline", "last": "Graham Nordone", "official_full": "Darline Graham"},
+    "other_names": [{"last": "Graham"}],
+    "terms": [{"type": "sen", "state": "SC", "start": "2026-07-14", "end": "2027-01-03"}],
+}
 
 
 class TestSenatorLookup(unittest.TestCase):
     def test_darline_graham_uses_senate_last_name(self):
-        data_path = Path(__file__).resolve().parents[1] / "legislators-current.yaml"
-        with data_path.open() as data_file:
-            legislators = yaml.safe_load(data_file)
+        senators = build_senator_lookup([DARLINE_GRAHAM])
 
-        senators = build_senator_lookup(legislators)
-        senator = senators[("SC", "Graham")]
-
-        self.assertEqual(senator["id"]["bioguide"], "G000608")
-        self.assertEqual(senator["name"]["last"], "Graham Nordone")
-        self.assertEqual(senator["name"]["official_full"], "Darline Graham")
+        self.assertIs(senators[("SC", "Graham")], DARLINE_GRAHAM)
+        self.assertIs(senators[("SC", "Graham Nordone")], DARLINE_GRAHAM)
 
 
 if __name__ == "__main__":

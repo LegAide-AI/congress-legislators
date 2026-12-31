@@ -420,15 +420,27 @@ def membership_blockers(repo: Path) -> list[str]:
     return blockers
 
 
-def members_without_bioguide(repo: Path) -> list[str]:
+def members_without_bioguide(legislators: list[dict[str, Any]]) -> list[str]:
     """Current members upstream lists before their Bioguide ID exists. The app skips them with only a log line."""
     names = []
-    for row in load_yaml(repo / LEGISLATORS):
+    for row in legislators:
         if not row["id"].get("bioguide"):
             name, term = row["name"], row["terms"][-1]
             full = name.get("official_full") or f"{name['first']} {name['last']}"
             names.append(f"{'Sen.' if term['type'] == 'sen' else 'Rep.'} {full} ({term['state']})")
     return names
+
+
+def missing_bioguide_blockers(repo: Path, base: str, missing: list[str]) -> list[str]:
+    """Members without an ID who are not already on ``base`` that way. A person accepts each of them once, so later
+    unrelated updates still merge by themselves."""
+    if not missing:
+        return []
+    accepted = members_without_bioguide(yaml.safe_load(git(repo, "show", f"{base}:{LEGISLATORS}")))
+    added = [name for name in missing if name not in accepted]
+    if not added:
+        return []
+    return [f"`{LEGISLATORS}` adds {len(added)} without a Bioguide ID, whom the app would skip: {', '.join(added)}"]
 
 
 def run(repo: Path) -> dict[str, Any]:
@@ -453,14 +465,16 @@ def run(repo: Path) -> dict[str, Any]:
     if git(repo, "ls-files", "--others", "--exclude-standard").strip():
         raise SyncError("the sync left untracked files")
     final_files = [f for f in git(repo, "diff", "--name-only", base).splitlines() if f]
+    missing = members_without_bioguide(load_yaml(repo / LEGISLATORS))
     return {
         # The scraper starts from upstream's side and silently skips a committee whose page fails to load, so a
         # resolved conflict waits for a person instead of reaching production, which reads main live.
         "merge_blockers": merge_blockers(final_files, merge_files, scraper_files)
         + [f"`{f}` took upstream's side of a merge conflict before the scrape" for f in resolved]
+        + missing_bioguide_blockers(repo, base, missing)
         + membership_blockers(repo),
         "dropped_edits": dropped_edits,
-        "members_without_bioguide": members_without_bioguide(repo),
+        "members_without_bioguide": missing,
         # A quiet day is the common case: upstream added nothing, the scrape
         # moved nothing, and every addendum key still earns its place.
         "changed": bool(merged or final_files or redundant),

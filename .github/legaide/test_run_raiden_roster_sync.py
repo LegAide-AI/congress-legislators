@@ -1,6 +1,7 @@
 """Tests for run_raiden_roster_sync.sh. `gh` and `uv` are stubs and git may only use local files, so nothing is sent."""
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import subprocess
@@ -20,7 +21,7 @@ import json, os, subprocess, sys
 args = sys.argv[1:]
 with open(os.environ["GH_CALLS"], "a") as log:
     log.write(json.dumps(args) + "\\n")
-if os.environ.get("GH_DOWN"):
+if args[:2] == os.environ.get("GH_FAILS", "").split():
     sys.exit("gh: could not connect")
 git = lambda *a: subprocess.run(["git", *a], check=True, text=True, capture_output=True).stdout.split()
 if args[:2] == ["issue", "list"]:
@@ -38,7 +39,7 @@ UV = """\
 import os, sys
 args = sys.argv[1:]
 if args[:2] == ["python", "find"]:
-    print(sys.executable)
+    print(os.environ.get("LOCK_PYTHON", sys.executable))
 elif "pytest" in args:
     sys.exit(int(os.environ.get("TESTS_EXIT", "0")))
 else:
@@ -124,6 +125,35 @@ def test_a_run_that_fails_before_it_starts_still_reports(job, tmp_path) -> None:
     assert "while starting." in body(alert)
 
 
+def test_a_run_skipped_because_another_holds_the_lock_reports_nothing(job, tmp_path) -> None:
+    state = tmp_path / "state"
+    state.mkdir()
+    with (state / "run.lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        done, calls = job(LEGAIDE_ROSTER_STATE_DIR=str(state))
+
+    assert done.returncode == 0
+    assert "Another congress-roster-sync run is active" in done.stderr
+    assert not calls
+
+
+@pytest.mark.parametrize(("helper", "status", "error"), [
+    ("#!/bin/sh\necho 'dyld: missing library' >&2\nexit 73\n", 73, "dyld: missing library"),
+    (None, 127, "No such file or directory"),
+])
+def test_a_broken_lock_helper_is_a_failure_and_not_another_run(job, tmp_path, helper, status, error) -> None:
+    python = tmp_path / "python"
+    if helper:
+        python.write_text(helper)
+        python.chmod(0o755)
+    done, calls = job(LOCK_PYTHON=str(python))
+
+    assert done.returncode == status
+    assert "Another congress-roster-sync run is active" not in done.stderr and error in done.stderr
+    [alert] = alerts(calls)
+    assert "while taking the run lock" in body(alert) and error in body(alert)
+
+
 def test_a_run_that_fails_its_own_tests_reports_on_the_open_issue(job) -> None:
     done, calls = job(TESTS_EXIT="1", OPEN_ISSUE="7")
 
@@ -142,9 +172,38 @@ def test_a_quiet_or_merged_run_reports_nothing(job, report, merges) -> None:
     assert [call[:2] for call in calls].count(["pr", "merge"]) == merges
 
 
+@pytest.mark.parametrize("report", [
+    {"changed": True}, {"changed": True, "merge_blockers": None}, {"changed": True, "merge_blockers": "reason"}])
+def test_a_report_without_a_blocker_list_is_never_merged(job, report) -> None:
+    done, calls = job(REPORT=json.dumps(report))
+
+    assert done.returncode == 1
+    assert "pr" not in [call[0] for call in calls]
+    [alert] = alerts(calls)
+    assert "Error: the sync report has no merge_blockers list\n" in body(alert)
+
+
+def test_a_merge_that_fails_is_reported_as_a_failure(job) -> None:
+    done, calls = job(REPORT=json.dumps(MERGED), GH_FAILS="pr merge")
+
+    assert done.returncode == 1
+    assert "Merged upstream-only sync" not in done.stdout
+    [alert] = alerts(calls)
+    assert "failed on Raiden" in body(alert) and "while merging the pull request" in body(alert)
+    assert f"Pull request: {PULL_REQUEST}\n" in body(alert)
+
+
 def test_a_report_that_cannot_be_sent_leaves_a_message_and_a_failure(job) -> None:
-    done, calls = job(GH_DOWN="1", SYNC_ERROR="boom")
+    done, calls = job(GH_FAILS="issue list", SYNC_ERROR="boom")
 
     assert done.returncode == 1
     assert not alerts(calls)
     assert "Could not report this run on LegAide-AI/catalog" in done.stderr and "Error: boom" in done.stderr
+
+
+def test_a_blocked_run_whose_report_cannot_be_sent_fails(job) -> None:
+    done, calls = job(REPORT=json.dumps(BLOCKED), GH_FAILS="issue create")
+
+    assert done.returncode == 1
+    assert len(alerts(calls)) == 1
+    assert "Could not report this run on LegAide-AI/catalog" in done.stderr and PULL_REQUEST in done.stderr
