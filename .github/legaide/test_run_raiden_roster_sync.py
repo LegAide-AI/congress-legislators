@@ -138,7 +138,10 @@ def test_a_run_skipped_because_another_holds_the_lock_reports_nothing(job, tmp_p
 
 
 @pytest.mark.parametrize(("helper", "status", "error"), [
-    ("#!/bin/sh\necho 'dyld: missing library' >&2\nexit 73\n", 73, "dyld: missing library"),
+    ("#!/bin/sh\necho 'dyld: missing library' >&2\nexit 75\n", 75, "dyld: missing library"),
+    ("#!/bin/sh\nexit 75\n", 75, ""),
+    ("#!/bin/sh\necho held\nexit 75\n", 75, "held"),
+    ("#!/bin/sh\nexit 0\n", 0, ""),
     (None, 127, "No such file or directory"),
 ])
 def test_a_broken_lock_helper_is_a_failure_and_not_another_run(job, tmp_path, helper, status, error) -> None:
@@ -148,10 +151,11 @@ def test_a_broken_lock_helper_is_a_failure_and_not_another_run(job, tmp_path, he
         python.chmod(0o755)
     done, calls = job(LOCK_PYTHON=str(python))
 
-    assert done.returncode == status
+    assert done.returncode == 1
     assert "Another congress-roster-sync run is active" not in done.stderr and error in done.stderr
     [alert] = alerts(calls)
-    assert "while taking the run lock" in body(alert) and error in body(alert)
+    assert "while taking the run lock" in body(alert)
+    assert f"Error: the lock helper exited {status}: " in body(alert) and error in body(alert)
 
 
 def test_a_run_that_fails_its_own_tests_reports_on_the_open_issue(job) -> None:

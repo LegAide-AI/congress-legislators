@@ -420,24 +420,26 @@ def membership_blockers(repo: Path) -> list[str]:
     return blockers
 
 
-def members_without_bioguide(legislators: list[dict[str, Any]]) -> list[str]:
+def members_without_bioguide(legislators: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Current members upstream lists before their Bioguide ID exists. The app skips them with only a log line."""
-    names = []
-    for row in legislators:
-        if not row["id"].get("bioguide"):
-            name, term = row["name"], row["terms"][-1]
-            full = name.get("official_full") or f"{name['first']} {name['last']}"
-            names.append(f"{'Sen.' if term['type'] == 'sen' else 'Rep.'} {full} ({term['state']})")
-    return names
+    return [row for row in legislators if not row["id"].get("bioguide")]
 
 
-def missing_bioguide_blockers(repo: Path, base: str, missing: list[str]) -> list[str]:
+def member_label(row: dict[str, Any]) -> str:
+    name, term = row["name"], row["terms"][-1]
+    full = name.get("official_full") or f"{name['first']} {name['last']}"
+    return f"{'Sen.' if term['type'] == 'sen' else 'Rep.'} {full} ({term['state']})"
+
+
+def missing_bioguide_blockers(repo: Path, base: str, missing: list[dict[str, Any]]) -> list[str]:
     """Members without an ID who are not already on ``base`` that way. A person accepts each of them once, so later
-    unrelated updates still merge by themselves."""
+    unrelated updates still merge by themselves. Two members can share a name, so GovTrack IDs are compared, and a
+    member without one always waits."""
     if not missing:
         return []
-    accepted = members_without_bioguide(yaml.safe_load(git(repo, "show", f"{base}:{LEGISLATORS}")))
-    added = [name for name in missing if name not in accepted]
+    before = members_without_bioguide(yaml.safe_load(git(repo, "show", f"{base}:{LEGISLATORS}")))
+    accepted = {row["id"]["govtrack"] for row in before if row["id"].get("govtrack")}
+    added = [member_label(row) for row in missing if row["id"].get("govtrack") not in accepted]
     if not added:
         return []
     return [f"`{LEGISLATORS}` adds {len(added)} without a Bioguide ID, whom the app would skip: {', '.join(added)}"]
@@ -474,7 +476,7 @@ def run(repo: Path) -> dict[str, Any]:
         + missing_bioguide_blockers(repo, base, missing)
         + membership_blockers(repo),
         "dropped_edits": dropped_edits,
-        "members_without_bioguide": missing,
+        "members_without_bioguide": [member_label(row) for row in missing],
         # A quiet day is the common case: upstream added nothing, the scrape
         # moved nothing, and every addendum key still earns its place.
         "changed": bool(merged or final_files or redundant),

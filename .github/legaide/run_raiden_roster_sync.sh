@@ -91,23 +91,23 @@ STEP="taking the run lock"
 PYTHON_BIN="$(uv python find --managed-python --no-python-downloads --no-project --resolve-links 3.14 2>/dev/null || command -v python3)"
 
 exec 9>"$LOCK_FILE"
-# Only this status means another run holds the lock. Any other failure is a broken helper, which must be reported.
-readonly LOCK_HELD=75
+# The helper says which of the two happened. Anything else, whatever its exit status, is a broken helper to report.
 lock_status=0
-lock_error="$("$PYTHON_BIN" -c '
-import fcntl, sys
+lock_result="$("$PYTHON_BIN" -c '
+import fcntl
 try:
     fcntl.flock(9, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    print("locked")
 except BlockingIOError:
-    sys.exit(int(sys.argv[1]))
-' "$LOCK_HELD" 2>&1)" || lock_status=$?
-if [[ "$lock_status" == "$LOCK_HELD" ]]; then
+    print("held")
+' 2>&1)" || lock_status=$?
+if [[ "$lock_status $lock_result" == "0 held" ]]; then
   echo "$(date -u +%FT%TZ) Another congress-roster-sync run is active; skipping." >&2
   exit 0
-elif [[ "$lock_status" != "0" ]]; then
-  printf '%s\n' "$lock_error" >&2
-  DETAIL="$(tail -n 1 <<<"$lock_error" | cut -c1-500)"
-  exit "$lock_status"
+elif [[ "$lock_status $lock_result" != "0 locked" ]]; then
+  printf '%s\n' "$lock_result" >&2
+  DETAIL="the lock helper exited ${lock_status}: $(tail -n 1 <<<"$lock_result" | cut -c1-400)"
+  exit 1
 fi
 
 WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/congress-roster-sync.XXXXXX")"
