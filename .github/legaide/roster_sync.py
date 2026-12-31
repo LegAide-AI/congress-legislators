@@ -354,7 +354,7 @@ Downstream applies the membership addendum as a full per-key override, so a key 
 
 Addendum keys kept: {", ".join(kept) or "none"}.
 
-{dropped_edits_section(report["dropped_edits"])}## Merge decision
+{dropped_edits_section(report["dropped_edits"])}{missing_bioguide_section(report["members_without_bioguide"])}## Merge decision
 {merge_decision(report["merge_blockers"])}
 """
 
@@ -367,6 +367,16 @@ def dropped_edits_section(dropped: list[str]) -> str:
 ```diff
 {chr(10).join(dropped)}
 ```
+
+"""
+
+
+def missing_bioguide_section(members: list[str]) -> str:
+    if not members:
+        return ""
+    return f"""## Members without a Bioguide ID ({len(members)})
+The app skips these current members until upstream publishes their IDs.
+{bullet(members, "")}
 
 """
 
@@ -400,7 +410,7 @@ def membership_blockers(repo: Path) -> list[str]:
     One line per committee: a new Congress leaves hundreds of such seats, and GitHub refuses a pull request
     description over 65,536 characters.
     """
-    current = {row["id"]["bioguide"] for row in load_yaml(repo / LEGISLATORS)}
+    current = {row["id"].get("bioguide") for row in load_yaml(repo / LEGISLATORS)}
     blockers = []
     for filename in (MEMBERSHIP_PRIMARY, MEMBERSHIP_ADDENDUM):
         for committee, members in load_yaml(repo / filename).items():
@@ -408,6 +418,17 @@ def membership_blockers(repo: Path) -> list[str]:
             if departed:
                 blockers.append(f"{filename}: {committee} lists {', '.join(departed)} outside {LEGISLATORS}")
     return blockers
+
+
+def members_without_bioguide(repo: Path) -> list[str]:
+    """Current members upstream lists before their Bioguide ID exists. The app skips them with only a log line."""
+    names = []
+    for row in load_yaml(repo / LEGISLATORS):
+        if not row["id"].get("bioguide"):
+            name, term = row["name"], row["terms"][-1]
+            full = name.get("official_full") or f"{name['first']} {name['last']}"
+            names.append(f"{'Sen.' if term['type'] == 'sen' else 'Rep.'} {full} ({term['state']})")
+    return names
 
 
 def run(repo: Path) -> dict[str, Any]:
@@ -439,6 +460,7 @@ def run(repo: Path) -> dict[str, Any]:
         + [f"`{f}` took upstream's side of a merge conflict before the scrape" for f in resolved]
         + membership_blockers(repo),
         "dropped_edits": dropped_edits,
+        "members_without_bioguide": members_without_bioguide(repo),
         # A quiet day is the common case: upstream added nothing, the scrape
         # moved nothing, and every addendum key still earns its place.
         "changed": bool(merged or final_files or redundant),

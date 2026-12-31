@@ -342,6 +342,23 @@ def test_departed_members_seats_take_one_line_per_committee(tmp_path) -> None:
     ]
 
 
+def test_members_without_a_bioguide_id_are_listed(tmp_path, monkeypatch) -> None:
+    """Upstream's 120th-Congress draft gives 11 new senators a blank ID, and the app skips them."""
+    fork = new_congress_repos(tmp_path)
+    with (tmp_path / "upstream" / "legislators-current.yaml").open("a") as current:
+        current.write("- id:\n    bioguide: ''\n  name:\n    first: Eve\n    last: Ford\n"
+                      "  terms:\n  - type: sen\n    state: SC\n    end: '2033-01-03'\n")
+    git(tmp_path / "upstream", "commit", "-qam", "a senator without an ID yet")
+    git(fork, "fetch", "-q", "upstream")
+    monkeypatch.setattr(module, "scrape", lambda repo: None)
+
+    report = module.run(fork)
+
+    assert report["members_without_bioguide"] == ["Sen. Eve Ford (SC)"]
+    assert "## Members without a Bioguide ID (1)" in module.render_body(report)
+    assert "- Sen. Eve Ford (SC)\n" in module.render_body(report)
+
+
 def test_a_new_congress_that_conflicts_in_any_other_file_still_aborts(tmp_path) -> None:
     fork = new_congress_repos(tmp_path, other_conflict="legislators-historical.yaml")
     head = git(fork, "rev-parse", "HEAD")
