@@ -220,14 +220,14 @@ def test_upstream_conflict_aborts_and_fails_closed(tmp_path) -> None:
     upstream = tmp_path / "upstream"
     upstream.mkdir()
     git(upstream, "init", "-q", "-b", "main")
-    (upstream / "legislators-current.yaml").write_text("a: 1\n")
+    (upstream / "legislators-historical.yaml").write_text("a: 1\n")
     git(upstream, "add", ".")
     git(upstream, "commit", "-qm", "base")
     fork = tmp_path / "fork"
     git(tmp_path, "clone", "-q", str(upstream), str(fork))
-    (fork / "legislators-current.yaml").write_text("a: 2\n")
+    (fork / "legislators-historical.yaml").write_text("a: 2\n")
     git(fork, "commit", "-qam", "fork edit")
-    (upstream / "legislators-current.yaml").write_text("a: 3\n")
+    (upstream / "legislators-historical.yaml").write_text("a: 3\n")
     git(upstream, "commit", "-qam", "upstream edit")
     git(fork, "remote", "add", "upstream", str(upstream))
     git(fork, "fetch", "-q", "upstream")
@@ -242,7 +242,7 @@ def test_upstream_conflict_aborts_and_fails_closed(tmp_path) -> None:
 
 def test_a_new_congress_clearing_the_scraped_committee_files_merges_with_upstreams_side(tmp_path) -> None:
     """Upstream empties committee-membership-current.yaml when a Congress begins (2025-01-03) while the fork holds its
-    own scrape. That conflict takes upstream's side so the scraper can run; any other file still aborts."""
+    own scrape. That conflict takes upstream's side so the scraper can run."""
     upstream = tmp_path / "upstream"
     upstream.mkdir()
     git(upstream, "init", "-q", "-b", "main")
@@ -270,6 +270,87 @@ def test_a_new_congress_clearing_the_scraped_committee_files_merges_with_upstrea
     assert (fork / "legislators-current.yaml").read_text() == "a: 2\n"
     assert git(fork, "status", "--porcelain") == ""
     assert git(fork, "rev-parse", "HEAD^2").strip() == git(upstream, "rev-parse", "HEAD").strip()
+
+
+def new_congress_repos(tmp_path: Path, other_conflict: str | None = None) -> Path:
+    """A fork with a daily scrape and its own legislators edit, and an upstream that has moved to a new Congress."""
+    upstream = tmp_path / "upstream"
+    upstream.mkdir()
+    git(upstream, "init", "-q", "-b", "main")
+    git(upstream, "config", "user.email", "t@example.com")
+    git(upstream, "config", "user.name", "t")
+    staying = "- id:\n    bioguide: A000001\n  name:\n    last: Able\n  terms:\n  - end: '2027-01-03'\n"
+    leaving = "- id:\n    bioguide: B000002\n  name:\n    last: Baker Cole\n  terms:\n  - end: '2027-01-03'\n"
+    arriving = "- id:\n    bioguide: C000003\n  name:\n    last: Dunn\n  terms:\n  - end: '2029-01-03'\n"
+    (upstream / module.MEMBERSHIP_PRIMARY).write_text(yaml.safe_dump({"HSAG": [member("A000001", 1)]}))
+    (upstream / module.MEMBERSHIP_ADDENDUM).write_text("{}\n")
+    (upstream / module.COMMITTEES_PRIMARY).write_text("[]\n")
+    (upstream / module.COMMITTEES_ADDENDUM).write_text("[]\n")
+    (upstream / "legislators-current.yaml").write_text(staying + leaving)
+    (upstream / "legislators-historical.yaml").write_text("a: 1\n")
+    git(upstream, "add", ".")
+    git(upstream, "commit", "-qm", "base")
+    fork = tmp_path / "fork"
+    git(tmp_path, "clone", "-q", str(upstream), str(fork))
+    git(fork, "config", "user.email", "t@example.com")
+    git(fork, "config", "user.name", "t")
+    (fork / module.MEMBERSHIP_PRIMARY).write_text(yaml.safe_dump({"HSAG": [member("B000002", 1)]}))
+    (fork / "legislators-current.yaml").write_text(
+        staying + leaving.replace("  terms:", "  other_names:\n  - last: Cole\n  terms:"))
+    if other_conflict:
+        (fork / other_conflict).write_text("a: 2\n")
+    git(fork, "commit", "-qam", "daily scrape and a local correction")
+    (upstream / module.MEMBERSHIP_PRIMARY).write_text("{}\n")
+    (upstream / "legislators-current.yaml").write_text(staying.replace("2027", "2029") + arriving)
+    (upstream / "legislators-historical.yaml").write_text("a: 3\n")
+    git(upstream, "commit", "-qam", "2026 election results")
+    git(fork, "remote", "add", "upstream", str(upstream))
+    git(fork, "fetch", "-q", "upstream")
+    return fork
+
+
+def test_a_new_congress_that_also_conflicts_with_a_local_legislators_edit_waits_and_lists_the_edit(
+    tmp_path, monkeypatch
+) -> None:
+    """Upstream's 120th-Congress draft (unitedstates/congress-legislators#1082) conflicts in both files at once."""
+    fork = new_congress_repos(tmp_path)
+    monkeypatch.setattr(module, "scrape", lambda repo: None)
+
+    report = module.run(fork)
+
+    assert (fork / "legislators-current.yaml").read_text() == git(fork, "show", "upstream/main:legislators-current.yaml")
+    assert report["merge_blockers"] == [
+        f"`{name}` took upstream's side of a merge conflict before the scrape"
+        for name in (module.MEMBERSHIP_PRIMARY, "legislators-current.yaml")
+    ]
+    assert [line for line in report["dropped_edits"] if line[0] in "+-"] == ["+  other_names:", "+  - last: Cole"]
+    body = module.render_body(report)
+    assert "Not merged automatically" in body
+    assert "bioguide: B000002\n+  other_names:\n+  - last: Cole\n" in body
+
+
+def test_departed_members_seats_take_one_line_per_committee(tmp_path) -> None:
+    """The Clerk still listed 682 such seats against upstream's 120th-Congress draft. One line each brought the pull
+    request description within 1,000 characters of GitHub's limit."""
+    (tmp_path / "legislators-current.yaml").write_text(yaml.safe_dump([{"id": {"bioguide": "A000001"}}]))
+    seats = [member("B000002", 1), member("A000001", 2), member("D000004", 3)]
+    (tmp_path / module.MEMBERSHIP_PRIMARY).write_text(yaml.safe_dump({"HSAG": seats}))
+    (tmp_path / module.MEMBERSHIP_ADDENDUM).write_text("{}\n")
+
+    assert module.membership_blockers(tmp_path) == [
+        f"{module.MEMBERSHIP_PRIMARY}: HSAG lists B000002, D000004 outside legislators-current.yaml"
+    ]
+
+
+def test_a_new_congress_that_conflicts_in_any_other_file_still_aborts(tmp_path) -> None:
+    fork = new_congress_repos(tmp_path, other_conflict="legislators-historical.yaml")
+    head = git(fork, "rev-parse", "HEAD")
+    body = tmp_path / "body.md"
+
+    assert module.main(["--repo", str(fork), "--body-file", str(body)]) == 1
+    assert not body.exists()
+    assert git(fork, "rev-parse", "HEAD") == head
+    assert git(fork, "status", "--porcelain") == ""
 
 
 def test_a_sync_that_took_upstreams_side_waits_for_a_person(tmp_path, monkeypatch) -> None:

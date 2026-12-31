@@ -44,6 +44,7 @@ COMMITTEES_PRIMARY = "committees-current.yaml"
 COMMITTEES_ADDENDUM = "committees-current-manual-addendum.yaml"
 # The files committee_membership.py rewrites on every run.
 SCRAPED = frozenset({MEMBERSHIP_PRIMARY, COMMITTEES_PRIMARY})
+LEGISLATORS = "legislators-current.yaml"
 
 # committee_membership.py declares no dependencies, so it runs through uv.
 SCRAPER_DEPS = [
@@ -83,8 +84,8 @@ def git(repo: Path, *args: str, check: bool = True) -> str:
 
 
 def merge_upstream(repo: Path) -> tuple[list[str], list[str]]:
-    """Merge upstream/main into the checked-out main. Return merged commit subjects and the scraped files whose
-    conflict took upstream's side."""
+    """Merge upstream/main into the checked-out main. Return merged commit subjects and the files whose conflict took
+    upstream's side."""
     pending = [
         line
         for line in git(repo, "log", "--oneline", "--no-merges", "HEAD..upstream/main").splitlines()
@@ -99,16 +100,25 @@ def merge_upstream(repo: Path) -> tuple[list[str], list[str]]:
     )
     if merge.returncode:
         conflicted = set(git(repo, "diff", "--name-only", "--diff-filter=U", check=False).split())
-        if not conflicted or not conflicted <= SCRAPED:
+        if not conflicted or not conflicted <= SCRAPED | {LEGISLATORS}:
             git(repo, "merge", "--abort", check=False)
             raise SyncError("upstream merge conflicted and was aborted; a person must merge by hand")
         # Upstream clears the committee files when a new Congress begins (2022-12-25, 2025-01-03) while the fork's
         # copies hold its own daily scrape. The scraper rewrites both files next, so upstream's side is taken.
+        # It also rewrites most of legislators-current.yaml then, so any local edit there conflicts. Upstream's side
+        # is taken whole, and the pull request lists every local edit that drops (see local_edits).
         git(repo, "checkout", "--theirs", "--", *sorted(conflicted))
         git(repo, "add", "--", *sorted(conflicted))
         git(repo, "commit", "--no-edit", "-q")
         return pending, sorted(conflicted)
     return pending, []
+
+
+def local_edits(repo: Path, base: str, filename: str) -> list[str]:
+    """The fork's own edits to ``filename`` at ``base`` as diff lines, each hunk headed by its member's Bioguide ID."""
+    diff = git(repo, "-c", "diff.default.xfuncname=^ +(bioguide: .*)$", "diff", "-U0",
+               f"upstream/main...{base}", "--", filename)
+    return diff[diff.find("@@"):].splitlines()
 
 
 def scrape(repo: Path) -> None:
@@ -344,8 +354,20 @@ Downstream applies the membership addendum as a full per-key override, so a key 
 
 Addendum keys kept: {", ".join(kept) or "none"}.
 
-## Merge decision
+{dropped_edits_section(report["dropped_edits"])}## Merge decision
 {merge_decision(report["merge_blockers"])}
+"""
+
+
+def dropped_edits_section(dropped: list[str]) -> str:
+    if not dropped:
+        return ""
+    return f"""## Local edits dropped
+`{LEGISLATORS}` conflicted, so this pull request takes upstream's whole file. These are all the edits this fork had made to it (`+` is a line we had added, `-` a line we had removed). Before merging, check whether upstream now has each fact, and put back any it lacks.
+```diff
+{chr(10).join(dropped)}
+```
+
 """
 
 
@@ -373,14 +395,19 @@ def merge_blockers(final_files: list[str], merge_files: list[str], scraper_files
 
 
 def membership_blockers(repo: Path) -> list[str]:
-    """The Clerk can still list departing members after upstream closes their terms."""
-    current = {row["id"]["bioguide"] for row in load_yaml(repo / "legislators-current.yaml")}
-    return [
-        f"{filename}: {committee} lists {seat['bioguide']} outside legislators-current.yaml"
-        for filename in (MEMBERSHIP_PRIMARY, MEMBERSHIP_ADDENDUM)
-        for committee, members in load_yaml(repo / filename).items()
-        for seat in members if seat["bioguide"] not in current
-    ]
+    """The Clerk can still list departing members after upstream closes their terms.
+
+    One line per committee: a new Congress leaves hundreds of such seats, and GitHub refuses a pull request
+    description over 65,536 characters.
+    """
+    current = {row["id"]["bioguide"] for row in load_yaml(repo / LEGISLATORS)}
+    blockers = []
+    for filename in (MEMBERSHIP_PRIMARY, MEMBERSHIP_ADDENDUM):
+        for committee, members in load_yaml(repo / filename).items():
+            departed = [seat["bioguide"] for seat in members if seat["bioguide"] not in current]
+            if departed:
+                blockers.append(f"{filename}: {committee} lists {', '.join(departed)} outside {LEGISLATORS}")
+    return blockers
 
 
 def run(repo: Path) -> dict[str, Any]:
@@ -388,6 +415,7 @@ def run(repo: Path) -> dict[str, Any]:
     merged, resolved = merge_upstream(repo)
     merge_head = git(repo, "rev-parse", "HEAD").strip()
     merge_files = [f for f in git(repo, "diff", "--name-only", base, merge_head).splitlines() if f]
+    dropped_edits = local_edits(repo, base, LEGISLATORS) if LEGISLATORS in resolved else []
     scrape(repo)
     scraper_files = [f for f in git(repo, "diff", "--name-only").splitlines() if f]
     # On a conflict day merge_head holds upstream's emptied file, so compare with the fork's own main instead.
@@ -408,8 +436,9 @@ def run(repo: Path) -> dict[str, Any]:
         # The scraper starts from upstream's side and silently skips a committee whose page fails to load, so a
         # resolved conflict waits for a person instead of reaching production, which reads main live.
         "merge_blockers": merge_blockers(final_files, merge_files, scraper_files)
-        + membership_blockers(repo)
-        + [f"`{f}` took upstream's side of a merge conflict before the scrape" for f in resolved],
+        + [f"`{f}` took upstream's side of a merge conflict before the scrape" for f in resolved]
+        + membership_blockers(repo),
+        "dropped_edits": dropped_edits,
         # A quiet day is the common case: upstream added nothing, the scrape
         # moved nothing, and every addendum key still earns its place.
         "changed": bool(merged or final_files or redundant),
