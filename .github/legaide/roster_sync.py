@@ -62,6 +62,15 @@ SCRAPER_TIMEOUT_SECONDS = 900
 # Classifications that mean the addendum key is still earning its place.
 KEEP = {"missing_upstream", "roster_differs", "titles_differ"}
 
+# GitHub refuses a pull request description over 65,536 characters. Each list but the merge blockers gets a fixed share,
+# and the blockers get all the room that is left.
+BODY_LIMIT = 60_000
+LIST_LIMIT = 5_000
+FULL_REPORT = "the full list is in that day's `last-report.json` on Raiden"
+
+# What every term needs before the app can seat its member.
+TERM_FIELDS = ("type", "start", "end", "state", "party")
+
 
 class SyncError(RuntimeError):
     """A technical failure; the run must stop without proposing anything."""
@@ -320,8 +329,27 @@ def membership_changes(repo: Path, base: str) -> list[str]:
     return sorted(k for k in set(before) | set(after) if before.get(k) != after.get(k))
 
 
-def bullet(items: list[str], empty: str) -> str:
-    return "\n".join(f"- {item}" for item in items) if items else empty
+def fit(items: list[str], limit: int) -> tuple[list[str], int]:
+    """The leading whole items that fit in ``limit`` characters, and how many are left out."""
+    used = 0
+    for n, item in enumerate(items):
+        used += len(item) + 3  # "- " and a newline, or a separator.
+        if used > limit:
+            return items[:n], len(items) - n
+    return items, 0
+
+
+def bullet(items: list[str], empty: str, limit: int = LIST_LIMIT) -> str:
+    shown, hidden = fit(items, limit)
+    lines = [f"- {item}" for item in shown]
+    if hidden:
+        lines.append(f"- **{hidden} more not shown**, to fit GitHub's size limit; {FULL_REPORT}.")
+    return "\n".join(lines) or empty
+
+
+def inline(items: list[str]) -> str:
+    shown, hidden = fit(items, LIST_LIMIT)
+    return ", ".join(shown + ([f"and {hidden} more not shown ({FULL_REPORT})"] if hidden else [])) or "none"
 
 
 def render_body(report: dict[str, Any]) -> str:
@@ -334,40 +362,52 @@ def render_body(report: dict[str, Any]) -> str:
     ]
     removed = [f"`{item['key']}`: {item['why']}" for item in report["redundant_keys"]]
     roster = report["scraper_committees"]
-    return f"""## Summary
+    body = f"""## Summary
 Daily sync of the LegAide fork with `unitedstates/congress-legislators` `main` (upstream head `{report['upstream_head'][:7]}`). Prepared by the LegAide roster sync. This repository supplies the congressional roster.
 
 ## Upstream changes
 {bullet(upstream, "- None. Upstream had no new commits.")}
 
-Files the upstream merge changed: {", ".join(f"`{f}`" for f in report["merge_files"]) or "none"}.
+Files the upstream merge changed: {inline([f"`{f}`" for f in report["merge_files"]])}.
 
 ## Committee scraper
 Ran `committee_membership.py` from `scripts` with {", ".join(SCRAPER_DEPS)}. It exited successfully.
 
-Files the scraper changed: {", ".join(f"`{f}`" for f in report["scraper_files"]) or "none"}.
-{f"Committees whose scraped roster changed ({len(roster)}): " + ", ".join(f"`{k}`" for k in roster) + "." if roster else "No committee roster changed."}
+Files the scraper changed: {inline([f"`{f}`" for f in report["scraper_files"]])}.
+{f"Committees whose scraped roster changed ({len(roster)}): " + inline([f"`{k}`" for k in roster]) + "." if roster else "No committee roster changed."}
 
 ## Addendum keys removed
 Downstream applies the membership addendum as a full per-key override, so a key upstream has caught up on overrides correct data.
 {bullet(removed, "- None. Every addendum key still patches a gap.")}
 
-Addendum keys kept: {", ".join(kept) or "none"}.
+Addendum keys kept: {inline(kept)}.
 
-{dropped_edits_section(report["dropped_edits"])}{missing_bioguide_section(report["members_without_bioguide"])}## Merge decision
-{merge_decision(report["merge_blockers"])}
+{dropped_edits_section(report)}{missing_bioguide_section(report["members_without_bioguide"])}## Merge decision
 """
+    return body + merge_decision(report["merge_blockers"], BODY_LIMIT - len(body)) + "\n"
 
 
-def dropped_edits_section(dropped: list[str]) -> str:
+def dropped_edits_section(report: dict[str, Any]) -> str:
+    dropped = report["dropped_edits"]
     if not dropped:
         return ""
-    return f"""## Local edits dropped
-`{LEGISLATORS}` conflicted, so this pull request takes upstream's whole file. These are all the edits this fork had made to it (`+` is a line we had added, `-` a line we had removed). Before merging, check whether upstream now has each fact, and put back any it lacks.
-```diff
-{chr(10).join(dropped)}
+    shown, hidden = fit(dropped, LIST_LIMIT)
+    extent = "These are all the edits this fork had made to it"
+    rest = ""
+    if hidden:
+        extent = f"This fork had made edits to it, and the first {len(shown)} of {len(dropped)} diff lines are below"
+        rest = f"""
+**{hidden} more lines not shown**, to fit GitHub's size limit. An edit this large usually means the fork carries a change upstream has not merged, such as a new Congress, and this pull request would undo it. See all of it with:
+```sh
+git diff {report["upstream_head"]}...{report["base"]} -- {LEGISLATORS}
 ```
-
+"""
+    return f"""## Local edits dropped
+`{LEGISLATORS}` conflicted, so this pull request takes upstream's whole file. {extent} (`+` is a line we had added, `-` a line we had removed). Before merging, check whether upstream now has each fact, and put back any it lacks.
+```diff
+{chr(10).join(shown)}
+```
+{rest}
 """
 
 
@@ -381,13 +421,15 @@ The app skips these current members until upstream publishes their IDs.
 """
 
 
-def merge_decision(blockers: list[str]) -> str:
+def merge_decision(blockers: list[str], limit: int = BODY_LIMIT) -> str:
     if not blockers:
         return ("Upstream-only: every changed file came from the upstream merge, the committee scraper or an "
                 "addendum removal, and the sync tests passed. The workflow merges this pull request at its "
                 "verified head commit.")
-    return ("Not merged automatically, because the sync is not upstream-only:\n" + bullet(blockers, "")
-            + "\n\nA person should review these files and decide whether the data should go live.")
+    intro = f"Not merged automatically. Reasons to wait ({len(blockers)}):\n"
+    outro = "\n\nA person should review these files and decide whether the data should go live."
+    # 200 characters for the line that says how many are not shown.
+    return intro + bullet(blockers, "", limit - len(intro) - len(outro) - 200) + outro
 
 
 def merge_blockers(final_files: list[str], merge_files: list[str], scraper_files: list[str]) -> list[str]:
@@ -410,14 +452,55 @@ def membership_blockers(repo: Path) -> list[str]:
     One line per committee: a new Congress leaves hundreds of such seats, and GitHub refuses a pull request
     description over 65,536 characters.
     """
-    current = {row["id"].get("bioguide") for row in load_yaml(repo / LEGISLATORS)}
+    current = {row["id"].get("bioguide") for row in load_yaml(repo / LEGISLATORS)} - {None, ""}
     blockers = []
     for filename in (MEMBERSHIP_PRIMARY, MEMBERSHIP_ADDENDUM):
         for committee, members in load_yaml(repo / filename).items():
-            departed = [seat["bioguide"] for seat in members if seat["bioguide"] not in current]
+            blank = sum(not seat.get("bioguide") for seat in members)
+            if blank:
+                blockers.append(f"{filename}: {committee} has {blank} seat(s) without a Bioguide ID")
+            departed = [seat["bioguide"] for seat in members if seat.get("bioguide") and seat["bioguide"] not in current]
             if departed:
                 blockers.append(f"{filename}: {committee} lists {', '.join(departed)} outside {LEGISLATORS}")
     return blockers
+
+
+def emptied_blockers(repo: Path, base: str) -> list[str]:
+    """Committees with members on ``base`` and none now. Between Congresses the Clerk lists the new members before
+    their assignments, and this repository's files must keep the old ones until a person moves the chamber's marker."""
+    before = yaml.safe_load(git(repo, "show", f"{base}:{MEMBERSHIP_PRIMARY}")) or {}
+    after = load_yaml(repo / MEMBERSHIP_PRIMARY)
+    emptied = sorted(key for key, seats in before.items() if seats and not after.get(key))
+    if not emptied:
+        return []
+    return [f"`{MEMBERSHIP_PRIMARY}` leaves {len(emptied)} committees without members: {', '.join(emptied)}"]
+
+
+def incomplete_terms(legislators: list[dict[str, Any]]) -> dict[tuple, str]:
+    """Terms that lack a required field, keyed so that the same term can be found in another revision."""
+    found = {}
+    for row in legislators:
+        person = row["id"].get("govtrack") or row["id"].get("bioguide")
+        for term in row.get("terms") or []:
+            kind = term.get("type")
+            required = TERM_FIELDS + {"sen": ("class",), "rep": ("district",)}.get(kind, ())
+            lacking = [field for field in required if term.get(field) in (None, "")]  # District 0 is at large.
+            if lacking:
+                name = row.get("name", {})
+                label = name.get("official_full") or f"{name.get('first', '')} {name.get('last', '')}".strip()
+                found[person, kind, term.get("start"), *lacking] = f"{label or person} ({', '.join(lacking)})"
+    return found
+
+
+def incomplete_term_blockers(repo: Path, base: str) -> list[str]:
+    """Terms this sync would leave incomplete. One already on ``base`` was accepted there and does not wait again."""
+    before = incomplete_terms(yaml.safe_load(git(repo, "show", f"{base}:{LEGISLATORS}")) or [])
+    after = incomplete_terms(load_yaml(repo / LEGISLATORS) or [])
+    added = [label for key, label in after.items() if key not in before]
+    if not added:
+        return []
+    more = f" and {len(added) - 20} more" if len(added) > 20 else ""
+    return [f"`{LEGISLATORS}` adds {len(added)} terms that lack a required field: {', '.join(added[:20])}{more}"]
 
 
 def members_without_bioguide(legislators: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -474,6 +557,8 @@ def run(repo: Path) -> dict[str, Any]:
         "merge_blockers": merge_blockers(final_files, merge_files, scraper_files)
         + [f"`{f}` took upstream's side of a merge conflict before the scrape" for f in resolved]
         + missing_bioguide_blockers(repo, base, missing)
+        + emptied_blockers(repo, base)
+        + incomplete_term_blockers(repo, base)
         + membership_blockers(repo),
         "dropped_edits": dropped_edits,
         "members_without_bioguide": [member_label(row) for row in missing],

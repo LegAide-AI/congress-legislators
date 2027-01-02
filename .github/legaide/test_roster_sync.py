@@ -206,7 +206,8 @@ def test_quiet_day_proposes_nothing(tmp_path, monkeypatch) -> None:
 
     # A following scrape can put a resigned member back even with no upstream changes.
     def stale_scrape(path: Path) -> None:
-        (path / module.MEMBERSHIP_PRIMARY).write_text(yaml.safe_dump({"HSII": [member("B000825", 1)]}))
+        (path / module.MEMBERSHIP_PRIMARY).write_text(yaml.safe_dump(
+            {"JCSE": [member("W000437", 1, "Cochairman")], "HSII": [member("B000825", 1)]}))
 
     monkeypatch.setattr(module, "scrape", stale_scrape)
     report = module.run(repo)
@@ -272,6 +273,10 @@ def test_a_new_congress_clearing_the_scraped_committee_files_merges_with_upstrea
     assert git(fork, "rev-parse", "HEAD^2").strip() == git(upstream, "rev-parse", "HEAD").strip()
 
 
+TERM = ("  terms:\n  - type: rep\n    state: OH\n    district: 1\n    party: Democrat\n"
+        "    start: '{0}-01-03'\n    end: '{1}-01-03'\n")
+
+
 def new_congress_repos(tmp_path: Path, other_conflict: str | None = None) -> Path:
     """A fork with a daily scrape and its own legislators edit, and an upstream that has moved to a new Congress."""
     upstream = tmp_path / "upstream"
@@ -279,9 +284,9 @@ def new_congress_repos(tmp_path: Path, other_conflict: str | None = None) -> Pat
     git(upstream, "init", "-q", "-b", "main")
     git(upstream, "config", "user.email", "t@example.com")
     git(upstream, "config", "user.name", "t")
-    staying = "- id:\n    bioguide: A000001\n  name:\n    last: Able\n  terms:\n  - end: '2027-01-03'\n"
-    leaving = "- id:\n    bioguide: B000002\n  name:\n    last: Baker Cole\n  terms:\n  - end: '2027-01-03'\n"
-    arriving = "- id:\n    bioguide: C000003\n  name:\n    last: Dunn\n  terms:\n  - end: '2029-01-03'\n"
+    staying = "- id:\n    bioguide: A000001\n  name:\n    last: Able\n" + TERM.format(2025, 2027)
+    leaving = "- id:\n    bioguide: B000002\n  name:\n    last: Baker Cole\n" + TERM.format(2025, 2027)
+    arriving = "- id:\n    bioguide: C000003\n  name:\n    last: Dunn\n" + TERM.format(2027, 2029)
     (upstream / module.MEMBERSHIP_PRIMARY).write_text(yaml.safe_dump({"HSAG": [member("A000001", 1)]}))
     (upstream / module.MEMBERSHIP_ADDENDUM).write_text("{}\n")
     (upstream / module.COMMITTEES_PRIMARY).write_text("[]\n")
@@ -322,7 +327,7 @@ def test_a_new_congress_that_also_conflicts_with_a_local_legislators_edit_waits_
     assert report["merge_blockers"] == [
         f"`{name}` took upstream's side of a merge conflict before the scrape"
         for name in (module.MEMBERSHIP_PRIMARY, "legislators-current.yaml")
-    ]
+    ] + [EMPTIED]
     assert [line for line in report["dropped_edits"] if line[0] in "+-"] == ["+  other_names:", "+  - last: Cole"]
     body = module.render_body(report)
     assert "Not merged automatically" in body
@@ -347,7 +352,7 @@ def test_members_without_a_bioguide_id_are_listed(tmp_path, monkeypatch) -> None
     fork = new_congress_repos(tmp_path)
     with (tmp_path / "upstream" / "legislators-current.yaml").open("a") as current:
         current.write("- id:\n    bioguide: ''\n  name:\n    first: Eve\n    last: Ford\n"
-                      "  terms:\n  - type: sen\n    state: SC\n    end: '2033-01-03'\n")
+                      "  terms:\n  - type: sen\n    state: SC\n    class: 2\n    party: Democrat\n    start: '2027-01-03'\n    end: '2033-01-03'\n")
     git(tmp_path / "upstream", "commit", "-qam", "a senator without an ID yet")
     git(fork, "fetch", "-q", "upstream")
     monkeypatch.setattr(module, "scrape", lambda repo: None)
@@ -360,7 +365,7 @@ def test_members_without_a_bioguide_id_are_listed(tmp_path, monkeypatch) -> None
 
 
 NO_ID = ("- id:\n    bioguide: ''\n    govtrack: {1}\n  name:\n    first: {0}\n    last: Ford\n"
-         "  terms:\n  - type: sen\n    state: SC\n    end: '2033-01-03'\n")
+         "  terms:\n  - type: sen\n    state: SC\n    class: 2\n    party: Democrat\n    start: '2027-01-03'\n    end: '2033-01-03'\n")
 
 
 @pytest.fixture
@@ -384,6 +389,9 @@ def sync(tmp_path, monkeypatch):
         return report["merge_blockers"]
 
     return run
+
+
+EMPTIED = f"`{module.MEMBERSHIP_PRIMARY}` leaves 1 committees without members: HSAG"
 
 
 def waits_for(name: str) -> list[str]:
@@ -452,5 +460,99 @@ def test_a_sync_that_took_upstreams_side_waits_for_a_person(tmp_path, monkeypatc
 
     report = module.run(fork)
 
-    assert report["merge_blockers"] == [f"`{module.MEMBERSHIP_PRIMARY}` took upstream's side of a merge conflict before the scrape"]
+    assert report["merge_blockers"] == [f"`{module.MEMBERSHIP_PRIMARY}` took upstream's side of a merge conflict before the scrape", EMPTIED]
     assert "Not merged automatically" in module.merge_decision(report["merge_blockers"])
+
+
+def test_a_sync_that_empties_a_committee_waits(tmp_path, monkeypatch) -> None:
+    """The Clerk lists a new Congress's members before their assignments. With no departed member left in the addendum,
+    nothing else would hold a sync that drops every House seat."""
+    fork = new_congress_repos(tmp_path)
+    git(fork, "reset", "-q", "--hard", "upstream/main")
+    seats = {"HSAG": [member("A000001", 1)], "HSAP": [member("A000001", 1)], "HSAS": []}
+    (fork / module.MEMBERSHIP_PRIMARY).write_text(yaml.safe_dump(seats))
+    git(fork, "commit", "-qam", "assignments")
+
+    def scrape_to(after: dict) -> list[str]:
+        monkeypatch.setattr(module, "scrape", lambda repo: (repo / module.MEMBERSHIP_PRIMARY).write_text(
+            yaml.safe_dump(after)))
+        return module.run(fork)["merge_blockers"]
+
+    assert scrape_to({"HSAG": [], "HSAS": []}) == [
+        f"`{module.MEMBERSHIP_PRIMARY}` leaves 2 committees without members: HSAG, HSAP"]
+    # A change of members, and a committee that was already empty, are ordinary.
+    assert scrape_to(seats | {"HSAG": [member("C000003", 1)]}) == []
+
+
+def test_a_committee_seat_without_an_id_waits(tmp_path) -> None:
+    """A senator accepted without an ID can appear on a committee page, and the scraper writes the blank ID."""
+    (tmp_path / "legislators-current.yaml").write_text(yaml.safe_dump([{"id": {"bioguide": ""}}]))
+    (tmp_path / module.MEMBERSHIP_PRIMARY).write_text(yaml.safe_dump({"SSJU": [member("", 1), member("", 2)]}))
+    (tmp_path / module.MEMBERSHIP_ADDENDUM).write_text("{}\n")
+
+    assert module.membership_blockers(tmp_path) == [
+        f"{module.MEMBERSHIP_PRIMARY}: SSJU has 2 seat(s) without a Bioguide ID"]
+
+
+@pytest.mark.parametrize(("line", "blank", "field"), [
+    ("    party: Democrat\n", "", "party"),
+    ("    end: '2029-01-03'\n", "    end: ''\n", "end"),
+    ("    district: 1\n", "", "district"),
+])
+def test_a_new_term_that_lacks_a_field_waits_once(sync, line, blank, field) -> None:
+    complete = "- id:\n    bioguide: F000001\n    govtrack: 9\n  name:\n    first: Eve\n    last: Ford\n" + TERM.format(2027, 2029)
+    incomplete = complete.replace(line, blank)
+    assert incomplete != complete
+
+    assert sync(incomplete) == [
+        f"`legislators-current.yaml` adds 1 terms that lack a required field: Eve Ford ({field})"]
+    assert sync(incomplete, Dunn="Dunne") == []  # Merged by a person, so accepted.
+    assert sync(complete) == []
+    assert sync(complete.replace("district: 1", "district: 0")) == []
+
+
+def big_report(blockers: list[str]) -> dict:
+    many = [f"{n:05} " + "x" * 60 for n in range(15_000)]
+    return {
+        "upstream_head": "a" * 40, "base": "b" * 40, "upstream_commits": many, "merge_files": many,
+        "scraper_files": [], "scraper_committees": many, "dropped_edits": ["+" + line for line in many],
+        "redundant_keys": [{"key": line, "why": "w"} for line in many], "members_without_bioguide": many,
+        "addendum_status": {"membership_addendum": [{"key": line, "status": "roster_differs", "why": "w"} for line in many],
+                            "committees_addendum": []},
+        "merge_blockers": blockers,
+    }
+
+
+def test_an_oversized_description_fits_and_keeps_every_blocker() -> None:
+    """On 2027-01-02 a replay of a conflict with the 120th-Congress draft wrote 394,455 characters. GitHub refuses over
+    65,536, so the pull request would never have opened."""
+    blockers = [f"{module.MEMBERSHIP_PRIMARY}: HS{n:03} lists B000002 outside legislators-current.yaml" for n in range(150)]
+    body = module.render_body(big_report(blockers))
+
+    assert len(body) <= module.BODY_LIMIT
+    assert all(f"- {blocker}\n" in body for blocker in blockers)
+    assert "Reasons to wait (150)" in body
+    assert "more lines not shown**, to fit GitHub's size limit" in body
+    assert f"git diff {'a' * 40}...{'b' * 40} -- legislators-current.yaml" in body
+    assert body.count("```") == 4
+    assert body.rstrip().endswith("whether the data should go live.")
+
+
+def test_blockers_too_long_for_the_description_say_how_many_are_missing() -> None:
+    body = module.render_body(big_report([f"blocker {n} " + "y" * 100 for n in range(2_000)]))
+    shown = body.count("- blocker ")
+
+    assert len(body) <= module.BODY_LIMIT
+    assert shown > 50
+    assert "Reasons to wait (2000)" in body and f"- **{2_000 - shown} more not shown**" in body
+
+
+def test_an_ordinary_description_is_not_shortened() -> None:
+    report = big_report([]) | {key: ["one"] for key in (
+        "upstream_commits", "merge_files", "scraper_committees", "dropped_edits", "members_without_bioguide")}
+    report |= {"redundant_keys": [], "addendum_status": {"membership_addendum": [], "committees_addendum": []}}
+    body = module.render_body(report)
+
+    assert "not shown" not in body and "git diff" not in body
+    assert "These are all the edits this fork had made to it" in body
+    assert "The workflow merges this pull request" in body
