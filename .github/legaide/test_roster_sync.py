@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import subprocess
 import sys
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -10,6 +11,14 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).parent))
 import roster_sync as module  # noqa: E402
+
+MARKED_119 = "house: 119\nsenate: 119\n"
+
+
+@pytest.fixture(autouse=True)
+def the_119th_congress_sits(monkeypatch) -> None:
+    """The daily job runs these tests first, so none may depend on the day."""
+    monkeypatch.setattr(module, "sitting_congress", lambda: 119)
 
 
 def member(bioguide: str, rank: int, title: str | None = None) -> dict:
@@ -149,6 +158,7 @@ def test_end_to_end_merges_upstream_and_drops_a_redundant_key(tmp_path, monkeypa
         "# About SSBU.\n" + yaml.safe_dump({"SSBU": SSBU_ADDENDUM})
         + "# About JCSE, which stays.\n" + yaml.safe_dump({"JCSE": [member("W000437", 1, "Chairman")]}))
     (fork / module.COMMITTEES_ADDENDUM).write_text("[]\n")
+    (fork / module.MARKER).write_text(MARKED_119)
     git(fork, "add", ".")
     git(fork, "commit", "-qm", "addendum")
     (upstream / module.MEMBERSHIP_PRIMARY).write_text(
@@ -193,6 +203,7 @@ def test_quiet_day_proposes_nothing(tmp_path, monkeypatch) -> None:
     (repo / module.MEMBERSHIP_ADDENDUM).write_text(yaml.safe_dump({"JCSE": [member("W000437", 1, "Chairman")]}))
     (repo / module.COMMITTEES_PRIMARY).write_text("[]\n")
     (repo / module.COMMITTEES_ADDENDUM).write_text("[]\n")
+    (repo / module.MARKER).write_text(MARKED_119)
     (repo / "legislators-current.yaml").write_text(yaml.safe_dump([
         {"id": {"bioguide": key}} for key in ["W000437"]
     ]))
@@ -291,6 +302,7 @@ def new_congress_repos(tmp_path: Path, other_conflict: str | None = None) -> Pat
     (upstream / module.MEMBERSHIP_ADDENDUM).write_text("{}\n")
     (upstream / module.COMMITTEES_PRIMARY).write_text("[]\n")
     (upstream / module.COMMITTEES_ADDENDUM).write_text("[]\n")
+    (upstream / module.MARKER).write_text(MARKED_119)
     (upstream / "legislators-current.yaml").write_text(staying + leaving)
     (upstream / "legislators-historical.yaml").write_text("a: 1\n")
     git(upstream, "add", ".")
@@ -441,6 +453,7 @@ def test_a_sync_that_took_upstreams_side_waits_for_a_person(tmp_path, monkeypatc
     (upstream / module.MEMBERSHIP_ADDENDUM).write_text("{}\n")
     (upstream / module.COMMITTEES_PRIMARY).write_text("[]\n")
     (upstream / module.COMMITTEES_ADDENDUM).write_text("[]\n")
+    (upstream / module.MARKER).write_text(MARKED_119)
     (upstream / "legislators-current.yaml").write_text(yaml.safe_dump([
         {"id": {"bioguide": key}} for key in ["A000001", "B000002"]
     ]))
@@ -556,3 +569,94 @@ def test_an_ordinary_description_is_not_shortened() -> None:
     assert "not shown" not in body and "git diff" not in body
     assert "These are all the edits this fork had made to it" in body
     assert "The workflow merges this pull request" in body
+
+
+@pytest.mark.parametrize(("day", "congress"), [
+    (date(2026, 12, 31), 119), (date(2027, 1, 2), 119), (date(2027, 1, 3), 120), (date(2028, 1, 2), 120),
+    (date(2029, 1, 2), 120), (date(2029, 1, 3), 121),
+])
+def test_a_congress_starts_on_january_3_of_an_odd_year(day, congress) -> None:
+    assert module.congress_on(day) == congress
+
+
+SEATED = {"HSAG": [member("A000001", 1)], "SSJU": [member("A000001", 1)], "JSEC": [member("A000001", 1)], "SSCM39": []}
+
+
+@pytest.fixture
+def assignments(tmp_path, monkeypatch):
+    """Scrape new assignments in the 120th Congress under the given marker and return the reasons to wait."""
+    fork = new_congress_repos(tmp_path)
+    git(fork, "reset", "-q", "--hard", "upstream/main")
+    monkeypatch.setattr(module, "sitting_congress", lambda: 120)
+
+    def run(marker: str | None, *changed: str, filename: str = module.MEMBERSHIP_PRIMARY) -> list[str]:
+        git(fork, "reset", "-q", "--hard", "upstream/main")
+        for name in (module.MEMBERSHIP_PRIMARY, module.MEMBERSHIP_ADDENDUM):
+            # The addendum seats someone else, so the sync never finds it redundant.
+            (fork / name).write_text(yaml.safe_dump(
+                SEATED if name == module.MEMBERSHIP_PRIMARY else {"HSAG": [member("C000003", 1, "Chairman")]}))
+        committees = [{"thomas_id": key, "name": key} for key in SEATED]
+        (fork / module.COMMITTEES_PRIMARY).write_text(yaml.safe_dump(committees))
+        (fork / module.MARKER).write_text(marker or "")
+        if marker is None:
+            git(fork, "rm", "-qf", "--cached", module.MARKER)
+            (fork / module.MARKER).unlink()
+        git(fork, "add", ".")
+        git(fork, "commit", "-qm", "assignments")
+
+        def scrape(repo: Path) -> None:
+            path = repo / filename
+            data = yaml.safe_load(path.read_text())
+            if isinstance(data, dict):
+                data |= {key: [member("C000003", 1)] for key in changed}
+            else:
+                data = [row | {"name": "New"} if row["thomas_id"] in changed else row for row in data]
+            path.write_text(yaml.safe_dump(data, sort_keys=False))
+
+        monkeypatch.setattr(module, "scrape", scrape)
+        return module.run(fork)["merge_blockers"]
+
+    return run
+
+
+def behind(chamber: str, key: str, marked: int | str = 119, filename: str = module.MEMBERSHIP_PRIMARY) -> str:
+    return (f"`{filename}` changes 1 {chamber} committees, but `{module.MARKER}` marks Congress {marked} "
+            f"and 120 is sitting: {key}")
+
+
+HOUSE_MOVED, SENATE_MOVED = "house: 120\nsenate: 119\n", "house: 119\nsenate: 120\n"
+BOTH_MOVED = "house: 120\nsenate: 120\n"
+
+
+@pytest.mark.parametrize(("marker", "changed", "expected"), [
+    (MARKED_119, ("HSAG", "SSJU", "JSEC"), [behind("House", "HSAG"), behind("Senate", "SSJU"), behind("joint", "JSEC")]),
+    # A chamber that has moved merges, while the other and the joint committees wait.
+    (HOUSE_MOVED, ("HSAG",), []),
+    (HOUSE_MOVED, ("HSAG", "SSJU", "JSEC"), [behind("Senate", "SSJU"), behind("joint", "JSEC")]),
+    (SENATE_MOVED, ("SSJU",), []),
+    (SENATE_MOVED, ("HSAG", "SSJU", "JSEC"), [behind("House", "HSAG"), behind("joint", "JSEC")]),
+    (BOTH_MOVED, ("HSAG", "SSJU", "JSEC"), []),
+    # A list that was empty counts too.
+    (MARKED_119, ("SSCM39",), [behind("Senate", "SSCM39")]),
+    # A marker nobody can read holds every change.
+    (None, ("HSAG",), [behind("House", "HSAG", "unknown")]),
+    ("house: '120'\nsenate: 120\n", ("HSAG",), [behind("House", "HSAG", "unknown")]),
+    ("house: [120\n", ("HSAG",), [behind("House", "HSAG", "unknown")]),
+])
+def test_assignments_wait_until_their_chambers_marker_moves(assignments, marker, changed, expected) -> None:
+    """A complete set of new lists leaves no committee empty, so nothing else would hold it under the old marker."""
+    assert assignments(marker, *changed) == expected
+
+
+@pytest.mark.parametrize(("filename", "key"), [
+    (module.MEMBERSHIP_ADDENDUM, "JSEC"), (module.COMMITTEES_PRIMARY, "HSAG")])
+def test_the_other_committee_files_wait_too(assignments, filename, key) -> None:
+    chamber = "joint" if key[0] == "J" else "House"
+    assert assignments(MARKED_119, key, filename=filename) == [behind(chamber, key, filename=filename)]
+    assert assignments(BOTH_MOVED, key, filename=filename) == []
+
+
+def test_unchanged_committees_do_not_hold_other_updates(sync, monkeypatch) -> None:
+    monkeypatch.setattr(module, "sitting_congress", lambda: 120)
+    assert sync("", Dunn="Dunne") == []
+    assert sync("", Dunn="Donne") == []

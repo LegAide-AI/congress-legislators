@@ -7,7 +7,8 @@ runs inside a GitHub Actions checkout of the fork's ``main`` with an
 the workflow to commit on a branch and propose as a pull request.  LegAide
 production reads ``main`` live and unpinned, so nothing here pushes to it.  The
 workflow merges the pull request only when ``merge_blockers`` is empty: every
-changed file came from the upstream merge, the scraper, or an addendum removal.
+changed file came from the upstream merge, the scraper, or an addendum removal,
+and no check on the members, terms or committees below asks for a person.
 
 The steps match the routine:
 
@@ -33,8 +34,10 @@ import re
 import shutil
 import subprocess
 import sys
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import yaml
 
@@ -45,6 +48,8 @@ COMMITTEES_ADDENDUM = "committees-current-manual-addendum.yaml"
 # The files committee_membership.py rewrites on every run.
 SCRAPED = frozenset({MEMBERSHIP_PRIMARY, COMMITTEES_PRIMARY})
 LEGISLATORS = "legislators-current.yaml"
+# The Congress whose assignments the committee files hold, per chamber. Only a person changes it.
+MARKER = "committee-membership-congress.yaml"
 
 # committee_membership.py declares no dependencies, so it runs through uv.
 SCRAPER_DEPS = [
@@ -465,6 +470,61 @@ def membership_blockers(repo: Path) -> list[str]:
     return blockers
 
 
+def some(names: list[str], limit: int = 20) -> str:
+    more = f" and {len(names) - limit} more" if len(names) > limit else ""
+    return ", ".join(names[:limit]) + more
+
+
+def sitting_congress() -> int:
+    """The Congress of today's date in Washington. A new one counts from the start of January 3, not from noon, so the
+    morning sync that day already waits."""
+    today = datetime.now(ZoneInfo("America/New_York")).date()
+    return congress_on(today)
+
+
+def congress_on(day: date) -> int:
+    year = day.year if (day.month, day.day) >= (1, 3) else day.year - 1
+    return (year - 1789) // 2 + 1
+
+
+def by_committee(data: Any) -> dict[str, Any]:
+    """A committee file's content per committee: membership files are keyed by it, committee lists carry it."""
+    if isinstance(data, dict):
+        return data
+    found: dict[str, Any] = {}
+    for row in data or []:
+        found.setdefault(str(row.get("thomas_id")), []).append(row)
+    return found
+
+
+def marker_blockers(repo: Path, base: str) -> list[str]:
+    """Committee changes in a chamber whose marker still names an earlier Congress.
+
+    The app files every seat under the marked Congress, so a new Congress's assignments under an old marker would
+    overwrite the titles shown for the old one's hearings. Joint committees follow the earlier marker, as in the app.
+    A marker that is missing or unreadable counts as behind.
+    """
+    try:
+        marked = yaml.safe_load(git(repo, "show", f"{base}:{MARKER}", check=False))
+    except yaml.YAMLError:
+        marked = None
+    marked = marked if isinstance(marked, dict) else {}
+    house, senate = (marked.get(chamber) if type(marked.get(chamber)) is int else 0 for chamber in ("house", "senate"))
+    sitting = sitting_congress()
+    blockers = []
+    for filename in (MEMBERSHIP_PRIMARY, MEMBERSHIP_ADDENDUM, COMMITTEES_PRIMARY, COMMITTEES_ADDENDUM):
+        before = by_committee(yaml.safe_load(git(repo, "show", f"{base}:{filename}")))
+        after = by_committee(load_yaml(repo / filename))
+        # An empty list and a missing key both mean nobody is listed.
+        changed = sorted(k for k in set(before) | set(after) if (before.get(k) or []) != (after.get(k) or []))
+        for chamber, congress in (("House", house), ("Senate", senate), ("joint", min(house, senate))):
+            keys = [k for k in changed if {"H": "House", "S": "Senate"}.get(k[:1], "joint") == chamber]
+            if keys and congress < sitting:
+                blockers.append(f"`{filename}` changes {len(keys)} {chamber} committees, but `{MARKER}` marks "
+                                f"Congress {congress or 'unknown'} and {sitting} is sitting: {some(keys)}")
+    return blockers
+
+
 def emptied_blockers(repo: Path, base: str) -> list[str]:
     """Committees with members on ``base`` and none now. Between Congresses the Clerk lists the new members before
     their assignments, and this repository's files must keep the old ones until a person moves the chamber's marker."""
@@ -499,8 +559,7 @@ def incomplete_term_blockers(repo: Path, base: str) -> list[str]:
     added = [label for key, label in after.items() if key not in before]
     if not added:
         return []
-    more = f" and {len(added) - 20} more" if len(added) > 20 else ""
-    return [f"`{LEGISLATORS}` adds {len(added)} terms that lack a required field: {', '.join(added[:20])}{more}"]
+    return [f"`{LEGISLATORS}` adds {len(added)} terms that lack a required field: {some(added)}"]
 
 
 def members_without_bioguide(legislators: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -557,6 +616,7 @@ def run(repo: Path) -> dict[str, Any]:
         "merge_blockers": merge_blockers(final_files, merge_files, scraper_files)
         + [f"`{f}` took upstream's side of a merge conflict before the scrape" for f in resolved]
         + missing_bioguide_blockers(repo, base, missing)
+        + marker_blockers(repo, base)
         + emptied_blockers(repo, base)
         + incomplete_term_blockers(repo, base)
         + membership_blockers(repo),
