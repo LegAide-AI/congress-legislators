@@ -22,6 +22,11 @@ JCSE:
   rank: 2
   bioguide: B001236
   chamber: senate
+- name: Thom Tillis
+  party: majority
+  rank: 3
+  bioguide: T000476
+  chamber: senate
 - name: Katie Boyd Britt
   party: majority
   rank: 4
@@ -37,6 +42,11 @@ JCSE:
   rank: 1
   title: Ranking Member
   bioguide: W000802
+  chamber: senate
+- name: Jeanne Shaheen
+  party: minority
+  rank: 2
+  bioguide: S001181
   chamber: senate
 - name: John Fetterman
   party: minority
@@ -59,15 +69,41 @@ JCSE:
   rank: 2
   bioguide: A000055
   chamber: house
+- name: Richard Hudson
+  party: majority
+  rank: 3
+  bioguide: H001067
+  chamber: house
+- name: Gregory F. Murphy
+  party: majority
+  rank: 4
+  bioguide: M001210
+  chamber: house
 - name: Jake Ellzey
   party: majority
   rank: 5
   bioguide: E000071
   chamber: house
+- name: Steve Cohen
+  party: minority
+  rank: 1
+  title: Ranking Member
+  bioguide: C001068
+  chamber: house
 - name: Emanuel Cleaver
   party: minority
   rank: 2
   bioguide: C001061
+  chamber: house
+- name: Marc A. Veasey
+  party: minority
+  rank: 3
+  bioguide: V000131
+  chamber: house
+- name: Lloyd Doggett
+  party: minority
+  rank: 4
+  bioguide: D000399
   chamber: house
 HSBA98:
 - name: Frank D. Lucas
@@ -80,6 +116,10 @@ HSBA98:
   rank: 1
   title: Ranking Member
   bioguide: V000130
+- name: Bill Huizenga
+  party: majority
+  rank: 2
+  bioguide: H001058
 - name: Brad Sherman
   party: minority
   rank: 2
@@ -104,6 +144,10 @@ HSBA98:
   party: majority
   rank: 5
   bioguide: F000471
+- name: Cleo Fields
+  party: minority
+  rank: 5
+  bioguide: F000110
 - name: Mike Flood
   party: majority
   rank: 6
@@ -112,6 +156,10 @@ HSBA98:
   party: minority
   rank: 6
   bioguide: B001326
+- name: Monica De La Cruz
+  party: majority
+  rank: 7
+  bioguide: D000594
 - name: Troy Downing
   party: majority
   rank: 8
@@ -145,10 +193,19 @@ HSBA98:
 # HSFA13 (HFAC, Middle East and North Africa). Only minority side changes:
 # Moskowitz inserted at rank 1 as Ranking Member, everyone below shifted down one.
 HSFA13:
+- name: Michael Lawler
+  party: majority
+  rank: 1
+  title: Chair
+  bioguide: L000599
 - name: Joe Wilson
   party: majority
   rank: 2
   bioguide: W000795
+- name: Darrell Issa
+  party: majority
+  rank: 3
+  bioguide: I000056
 - name: Tim Burchett
   party: majority
   rank: 4
@@ -157,6 +214,14 @@ HSFA13:
   party: majority
   rank: 5
   bioguide: J000304
+- name: Thomas H. Kean, Jr.
+  party: majority
+  rank: 6
+  bioguide: K000398
+- name: Ryan K. Zinke
+  party: majority
+  rank: 7
+  bioguide: Z000018
 - name: Michael Baumgartner
   party: majority
   rank: 8
@@ -187,6 +252,19 @@ HSFA13:
 # added at rank 1 as Ranking Member (he was not previously on this subcommittee),
 # Moskowitz drops to rank 2 without a title, and Wasserman Schultz is appended.
 HSFA17:
+- name: Cory Mills
+  party: majority
+  rank: 1
+  title: Chair
+  bioguide: M001216
+- name: Scott Perry
+  party: majority
+  rank: 2
+  bioguide: P000605
+- name: Darrell Issa
+  party: majority
+  rank: 3
+  bioguide: I000056
 - name: Ronny Jackson
   party: majority
   rank: 4
@@ -203,6 +281,10 @@ HSFA17:
   party: majority
   rank: 7
   bioguide: L000596
+- name: Max L. Miller
+  party: majority
+  rank: 8
+  bioguide: M001222
 - name: Jonathan L. Jackson
   party: minority
   rank: 1
@@ -284,6 +366,10 @@ HXHR:
   party: minority
   rank: 8
   bioguide: C001072
+- name: Steve Cohen
+  party: minority
+  rank: 9
+  bioguide: C001068
 - name: J. Luis Correa
   party: minority
   rank: 10
@@ -300,6 +386,10 @@ HXHR:
   party: minority
   rank: 13
   bioguide: D000617
+- name: Lloyd Doggett
+  party: minority
+  rank: 14
+  bioguide: D000399
 - name: John Garamendi
   party: minority
   rank: 15
@@ -368,10 +458,22 @@ HXHR:
   party: minority
   rank: 31
   bioguide: M001160
+- name: Seth Moulton
+  party: minority
+  rank: 32
+  bioguide: M001196
 - name: Kevin Mullin
   party: minority
   rank: 33
   bioguide: M001225
+- name: Jerrold Nadler
+  party: minority
+  rank: 34
+  bioguide: N000002
+- name: Eleanor Holmes Norton
+  party: minority
+  rank: 35
+  bioguide: N000147
 - name: Johnny Olszewski, Jr.
   party: minority
   rank: 36
@@ -400,6 +502,10 @@ HXHR:
   party: minority
   rank: 42
   bioguide: S001205
+- name: Janice D. Schakowsky
+  party: minority
+  rank: 43
+  bioguide: S001145
 - name: Adam Smith
   party: minority
   rank: 44
